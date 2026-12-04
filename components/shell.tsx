@@ -6,17 +6,13 @@ import { Suspense, useEffect, useState } from "react";
 import { AGENTS } from "@/lib/agents";
 import { deleteSession, readSettings, updateSettings, useSessions, useSettings, type Session } from "@/lib/store";
 import { formatDate } from "@/lib/updates";
-import { BrandMark, IconChats, IconLog, IconPanel, IconPlus, IconSettings, IconTrash } from "./icons";
+import { IconChats, IconLog, IconPanel, IconPlus, IconSettings, IconTrash } from "./icons";
+import { MascotAvatar } from "./mascot-avatar";
 import ThemeSync from "./theme-sync";
 
 type UpdateLink = { slug: string; version: string; title: string; published_on: string };
 type Tab = "sessions" | "updates";
 
-const AGENT_COLOR: Record<string, string> = {
-  law: "var(--law)",
-  proposal: "var(--proposal)",
-  finance: "var(--finance)",
-};
 
 function isMobile() {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
@@ -60,7 +56,7 @@ export default function Shell({ updates, children }: { updates: UpdateLink[]; ch
       <aside className="sidebar" aria-label="사이드바">
         <div className="sb-top">
           <Link href="/" className="brand">
-            <BrandMark />
+            <MascotAvatar size={26} />
             셀동이
           </Link>
           <button
@@ -138,7 +134,7 @@ export default function Shell({ updates, children }: { updates: UpdateLink[]; ch
             <IconPanel />
           </button>
           <Link href="/" className="brand">
-            <BrandMark />
+            <MascotAvatar size={26} />
             셀동이
           </Link>
         </div>
@@ -194,7 +190,7 @@ function SessionList() {
                 aria-current={current === s.id ? "page" : undefined}
                 title={`${agent?.name ?? ""}: ${s.title}`}
               >
-                <span className="dot" style={{ background: AGENT_COLOR[s.agent] }} aria-hidden />
+                {agent && <MascotAvatar agentId={agent.id} size={18} />}
                 <span className="t">{s.title}</span>
                 <button
                   className="del"

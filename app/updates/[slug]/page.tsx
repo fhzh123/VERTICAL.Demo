@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { getAgent } from "@/lib/agents";
 import { formatDate, getUpdate, listUpdates, type UpdateBlock } from "@/lib/updates";
 import { IconArrowRight } from "@/components/icons";
+import { MascotAvatar } from "@/components/mascot-avatar";
 
 export const revalidate = 60;
 
@@ -94,9 +95,7 @@ function Block({ block }: { block: UpdateBlock }) {
       if (!agent) return null;
       return (
         <Link href={`/agent/${agent.id}?q=${encodeURIComponent(block.prompt)}`} className="try" data-agent={agent.id}>
-          <span className="seal lg" data-agent={agent.id} aria-hidden>
-            {agent.mark}
-          </span>
+          <MascotAvatar agentId={agent.id} size={44} />
           <span className="q">
             <span className="l">{block.label ?? `${agent.name}로 해보기`}</span>
             <span className="p" style={{ display: "block" }}>

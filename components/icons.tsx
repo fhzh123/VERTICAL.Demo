@@ -70,14 +70,3 @@ export const IconCorner = ({ size }: P) => (
     <path d="M5 5v7a3 3 0 0 0 3 3h11M15 11l4 4-4 4" />
   </svg>
 );
-
-/** 셀동이 표식: 셀(cell) 네 칸 중 한 칸이 채워진 모양 */
-export const BrandMark = () => (
-  <svg className="brand-mark" viewBox="0 0 26 26" aria-hidden>
-    <rect x="1" y="1" width="24" height="24" rx="7" fill="var(--accent)" />
-    <rect x="6" y="6" width="6" height="6" rx="1.6" fill="var(--accent-ink)" />
-    <rect x="14" y="6" width="6" height="6" rx="1.6" fill="var(--accent-ink)" opacity="0.35" />
-    <rect x="6" y="14" width="6" height="6" rx="1.6" fill="var(--accent-ink)" opacity="0.35" />
-    <rect x="14" y="14" width="6" height="6" rx="1.6" fill="var(--accent-ink)" opacity="0.35" />
-  </svg>
-);
