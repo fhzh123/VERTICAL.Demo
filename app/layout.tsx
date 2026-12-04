@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   title: { default: "셀동이", template: "%s | 셀동이" },
   description: "셀렉트스타 사내 에이전트 셀동이의 시연과 진행 보고 페이지",
   icons: {
-    icon: { url: "/mascot/brand-avatar.png", type: "image/png", sizes: "96x96" },
+    icon: { url: "/mascot/seldongi-avatar.png", type: "image/png", sizes: "96x96" },
   },
 };
 
