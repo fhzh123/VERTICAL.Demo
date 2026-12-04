@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "design/seldongi-gallery": false,
-      "design/seldongi-avatars": false
+      "design/seldongi-avatars": false,
+      "design/seldongi-avatar-crops": false
     }
   }
 }

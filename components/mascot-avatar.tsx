@@ -4,7 +4,7 @@ export function MascotAvatar({ agentId, size = 24 }: { agentId?: AgentId; size?:
   return (
     <img
       className="mascot-avatar"
-      src={`/mascot/${agentId ?? "brand"}-avatar.png`}
+      src={`/mascot/${agentId ?? "seldongi"}-avatar.png`}
       alt=""
       width={size}
       height={size}
