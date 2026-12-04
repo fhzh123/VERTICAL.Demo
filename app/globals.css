@@ -174,10 +174,11 @@ button {
   letter-spacing: -0.02em;
   font-size: 17px;
 }
-.brand-mark {
-  width: 26px;
-  height: 26px;
+.mascot-avatar {
+  display: block;
   flex: none;
+  object-fit: cover;
+  border-radius: 26%;
 }
 :root[data-sidebar="closed"] .sidebar .brand {
   display: none;
@@ -311,12 +312,6 @@ button {
 .sb-item[aria-current="page"] {
   background: var(--press);
   color: var(--ink);
-}
-.sb-item .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
 }
 .sb-item .t {
   flex: 1;
@@ -701,7 +696,6 @@ button {
 }
 
 .agent-chip {
-  --c: var(--law);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -712,39 +706,6 @@ button {
   background: var(--hover);
   color: var(--ink);
   flex: none;
-}
-.agent-chip[data-agent="proposal"] {
-  --c: var(--proposal);
-}
-.agent-chip[data-agent="finance"] {
-  --c: var(--finance);
-}
-
-.seal {
-  --c: var(--law);
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--c);
-  color: #fff;
-  font-weight: 750;
-  font-size: 13px;
-  letter-spacing: -0.04em;
-  flex: none;
-}
-.seal[data-agent="proposal"] {
-  --c: var(--proposal);
-}
-.seal[data-agent="finance"] {
-  --c: var(--finance);
-}
-.seal.lg {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  font-size: 23px;
 }
 
 .chat-empty {
@@ -832,7 +793,7 @@ button {
   grid-template-columns: 24px 1fr;
   gap: 14px;
 }
-.msg.assistant .seal {
+.msg.assistant .mascot-avatar {
   margin-top: 2px;
 }
 .msg.error .md {

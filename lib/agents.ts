@@ -3,7 +3,6 @@ export type AgentId = "law" | "proposal" | "finance";
 export type Agent = {
   id: AgentId;
   name: string;
-  mark: string;
   role: string;
   greeting: string;
   placeholder: string;
@@ -19,7 +18,6 @@ export const AGENTS: Agent[] = [
   {
     id: "law",
     name: "법률 에이전트",
-    mark: "법",
     role: "계약서 검토, 법령과 판례 정리, 리스크 메모 초안",
     greeting: "어떤 문서를 검토할까요?",
     placeholder: "계약 조항이나 법률 질문을 붙여 넣어 주세요",
@@ -35,7 +33,6 @@ export const AGENTS: Agent[] = [
   {
     id: "proposal",
     name: "제안서 에이전트",
-    mark: "제",
     role: "RFP 분석, 제안서 목차와 본문 초안, 과거 수행 사례 정리",
     greeting: "어떤 제안을 준비하나요?",
     placeholder: "RFP 내용이나 제안 주제를 적어 주세요",
@@ -51,7 +48,6 @@ export const AGENTS: Agent[] = [
   {
     id: "finance",
     name: "금융 에이전트",
-    mark: "금",
     role: "공시와 재무제표 읽기, 지표 계산, 금융 규제 요약",
     greeting: "어떤 숫자를 살펴볼까요?",
     placeholder: "재무 데이터나 금융 관련 질문을 적어 주세요",

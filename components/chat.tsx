@@ -17,6 +17,7 @@ import {
   type Session,
 } from "@/lib/store";
 import { IconArrowUp, IconChevron, IconCorner, IconStop } from "./icons";
+import { MascotAvatar } from "./mascot-avatar";
 
 const ERROR_MARK = "[[error]]";
 
@@ -248,10 +249,8 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
   return (
     <div className="chat">
       <div className="chat-head">
-        <span className="agent-chip" data-agent={agent.id}>
-          <span className="seal" data-agent={agent.id} aria-hidden>
-            {agent.mark}
-          </span>
+        <span className="agent-chip">
+          <MascotAvatar agentId={agent.id} />
           {agent.name}
         </span>
         {title && <span className="title">{title}</span>}
@@ -260,9 +259,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
       {empty ? (
         <section className="chat-empty" aria-label="새 대화">
           <h1>
-            <span className="seal lg" data-agent={agent.id} aria-hidden>
-              {agent.mark}
-            </span>
+            <MascotAvatar agentId={agent.id} size={44} />
             {agent.greeting}
           </h1>
           {keyNotice}
@@ -293,9 +290,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
                 </div>
               ) : (
                 <div key={i} className={`msg assistant${m.error ? " error" : ""}`}>
-                  <span className="seal" data-agent={agent.id} aria-hidden>
-                    {agent.mark}
-                  </span>
+                  <MascotAvatar agentId={agent.id} />
                   <div className="md">
                     {m.content ? (
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
