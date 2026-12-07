@@ -1,13 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getAgent, MODELS } from "@/lib/agents";
+import { ChatInputError, readChatRequest } from "./request";
 
 export const maxDuration = 300;
-
-type Body = {
-  agent: string;
-  model: string;
-  messages: { role: "user" | "assistant"; content: string }[];
-};
 
 function errorResponse(status: number, message: string) {
   return Response.json({ error: message }, { status });
@@ -17,20 +12,17 @@ export async function POST(req: Request) {
   const apiKey = req.headers.get("x-claude-key")?.trim();
   if (!apiKey) return errorResponse(401, "설정에서 Claude API 키를 먼저 넣어 주세요.");
 
-  let body: Body;
+  let body: Awaited<ReturnType<typeof readChatRequest>>;
   try {
-    body = (await req.json()) as Body;
-  } catch {
-    return errorResponse(400, "요청 형식이 올바르지 않습니다.");
+    body = await readChatRequest(req);
+  } catch (err) {
+    if (err instanceof ChatInputError) return errorResponse(err.status, err.message);
+    return errorResponse(400, "첨부 파일을 읽을 수 없습니다.");
   }
 
   const agent = getAgent(body.agent);
   if (!agent) return errorResponse(400, "알 수 없는 에이전트입니다.");
   const model = MODELS.find((m) => m.id === body.model)?.id ?? MODELS[0].id;
-  const messages = (body.messages ?? []).filter((m) => m.content?.trim());
-  if (messages.length === 0 || messages[messages.length - 1].role !== "user") {
-    return errorResponse(400, "보낼 메시지가 없습니다.");
-  }
 
   const client = new Anthropic({ apiKey });
   // Haiku 5.5는 서버 측 fallback을 지원하지 않습니다.
@@ -40,7 +32,7 @@ export async function POST(req: Request) {
     model,
     max_tokens: 16000,
     system: agent.system,
-    messages,
+    messages: body.messages,
     output_config: { effort: "low" },
     ...(useFallback
       ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }

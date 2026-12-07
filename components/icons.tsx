@@ -70,3 +70,16 @@ export const IconCorner = ({ size }: P) => (
     <path d="M5 5v7a3 3 0 0 0 3 3h11M15 11l4 4-4 4" />
   </svg>
 );
+
+export const IconPaperclip = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="M7 13.5 13.7 6.8a2.5 2.5 0 0 1 3.5 3.5l-8 8a4 4 0 0 1-5.7-5.7l8.6-8.5" />
+    <path d="m7 13.5-.7.7a1 1 0 0 0 1.4 1.4l7.1-7.1" />
+  </svg>
+);
+
+export const IconX = ({ size }: P) => (
+  <svg {...base(size)}>
+    <path d="m6 6 12 12M18 6 6 18" />
+  </svg>
+);
