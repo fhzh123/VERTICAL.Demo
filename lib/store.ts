@@ -3,8 +3,10 @@
 import { useSyncExternalStore } from "react";
 import type { AgentId, ModelId } from "./agents";
 import { DEFAULT_MODEL } from "./agents";
+import type { ChatAttachment } from "./attachments";
+import { deleteAttachments } from "./attachment-store";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string; error?: boolean };
+export type ChatMessage = { role: "user" | "assistant"; content: string; error?: boolean; attachments?: ChatAttachment[] };
 
 export type Session = {
   id: string;
@@ -116,6 +118,7 @@ export function saveSession(session: Session) {
 
 export function deleteSession(id: string) {
   sessionsStore.write(sessionsStore.read().filter((s) => s.id !== id));
+  void deleteAttachments(id).catch(() => undefined);
 }
 
 export function newId() {

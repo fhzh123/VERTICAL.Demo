@@ -952,6 +952,84 @@ button {
   gap: 8px;
   margin-top: 6px;
 }
+.attach-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-md);
+  color: var(--muted);
+}
+.attach-button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.attach-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.attached-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.attached-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.attached-files svg {
+  flex: none;
+}
+.attached-files li span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.attached-files button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 32px;
+  color: var(--muted);
+}
+.attached-files button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.attached-files button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.attachment-status,
+.attachment-error {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.attachment-error {
+  color: var(--danger);
+}
+.attachment-notice {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
 .model-select {
   margin-left: auto;
   position: relative;
