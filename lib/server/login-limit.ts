@@ -1,36 +1,40 @@
 import "server-only";
+import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { ApiError } from "./http";
 
-const windowMs = 15 * 60_000;
-const maxTrackedClients = 10_000;
-const attempts = new Map<string, { count: number; expires: number }>();
+function clientNetwork(request: Request) {
+  // Only the hosting platform's client address header is trusted.
+  if (process.env.VERCEL !== "1") return null;
+  const ip = request.headers.get("x-vercel-forwarded-for")?.trim();
+  if (!ip) return null;
+  const version = isIP(ip);
+  if (version === 4) return ip;
+  if (version !== 6 || ip.includes("%")) return null;
 
-export function recordLoginAttempt(request: Request, email: string) {
-  const now = Date.now();
-  // Vercel overwrites this header with the client IP. Ignore it on other hosts.
-  const ip = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for") : null;
-  const limits: [string, number][] = [[`email:${email}`, 5]];
-  if (ip && isIP(ip)) limits.push([`ip:${ip}`, 25]);
-
-  if (attempts.size + limits.length > maxTrackedClients) {
-    for (const [key, entry] of attempts) {
-      if (entry.expires <= now) attempts.delete(key);
-    }
-    if (attempts.size + limits.length > maxTrackedClients) throw new ApiError("TOO_MANY_ATTEMPTS");
+  const canonical = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  const [left, right] = canonical.split("::");
+  const head = left ? left.split(":") : [];
+  const tail = right ? right.split(":") : [];
+  const words = right === undefined ? head : [
+    ...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail,
+  ];
+  if (words.slice(0, 5).every((word) => word === "0") && words[5] === "ffff") {
+    const high = Number.parseInt(words[6], 16);
+    const low = Number.parseInt(words[7], 16);
+    return [high >> 8, high & 255, low >> 8, low & 255].join(".");
   }
-
-  for (const [key, limit] of limits) {
-    const entry = attempts.get(key);
-    if (entry && entry.expires > now && entry.count >= limit) throw new ApiError("TOO_MANY_ATTEMPTS");
-  }
-  for (const [key] of limits) {
-    const entry = attempts.get(key);
-    if (entry && entry.expires > now) entry.count += 1;
-    else attempts.set(key, { count: 1, expires: now + windowMs });
-  }
+  return words.slice(0, 4).join(":");
 }
 
-export function clearLoginFailures(email: string) {
-  attempts.delete(`email:${email}`);
+export function loginAttemptKeys(request: Request, email: string) {
+  const network = clientNetwork(request);
+  const secret = process.env.SUPABASE_SECRET_KEY!;
+  const digest = (scope: string, ...values: string[]) =>
+    createHmac("sha256", secret).update(JSON.stringify([scope, ...values])).digest("hex");
+
+  return {
+    p_email_key: digest("email", email),
+    p_ip_key: network === null ? null : digest("ip", network),
+    p_pair_key: network === null ? null : digest("pair", email, network),
+  };
 }

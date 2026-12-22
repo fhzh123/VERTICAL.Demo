@@ -56,12 +56,32 @@ function missingObject(error: { status?: number | string; statusCode?: string })
   return [error.status, error.statusCode].some((status) => Number(status) === 404);
 }
 
-export function databaseFor(userId: string) {
-  const client = createClient(
+function serviceClient() {
+  return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SECRET_KEY!,
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
+}
+
+export async function recordLoginAttempt(keys: {
+  p_email_key: string; p_ip_key: string | null; p_pair_key: string | null;
+}) {
+  const { error } = await serviceClient().rpc("record_login_attempt", keys);
+  if (!error) return;
+  if (error.code === "P0001" && error.message === "TOO_MANY_ATTEMPTS") {
+    throw new ApiError("TOO_MANY_ATTEMPTS");
+  }
+  throw new ApiError("AGENT_OFFLINE");
+}
+
+export async function clearLoginPair(key: string) {
+  const { error } = await serviceClient().rpc("clear_login_pair", { p_pair_key: key });
+  if (error) throw new ApiError("AGENT_OFFLINE");
+}
+
+export function databaseFor(userId: string) {
+  const client = serviceClient();
   const attachments = client.storage.from("chat-attachments");
 
   function sessions() {
@@ -212,6 +232,16 @@ export function databaseFor(userId: string) {
     cancelRun,
     async signUpload(path: string): Promise<UploadResponse> {
       if (!ownedFileExtension(path, userId)) throw new ApiError("INVALID_FILE");
+      try {
+        const { data, error } = await client.rpc("stale_chat_attachments", { p_user_id: userId });
+        if (!error && Array.isArray(data)) {
+          const stale = data.filter((candidate: unknown): candidate is string =>
+            typeof candidate === "string" && Boolean(ownedFileExtension(candidate, userId)));
+          if (stale.length) await attachments.remove(stale);
+        }
+      } catch {
+        // Storage cleanup gets another chance at the next upload.
+      }
       const { data, error } = await attachments.createSignedUploadUrl(path, { upsert: false });
       if (error) throw new ApiError("AGENT_OFFLINE");
       return data;
