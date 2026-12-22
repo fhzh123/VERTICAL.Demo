@@ -171,6 +171,18 @@ export class ApiMock {
     }
   }
 
+  /** 진행 중인 작업을 실패로 끝내고 서버처럼 질문 횟수를 돌려줍니다. */
+  failRuns(errorCode = "AGENT_OFFLINE") {
+    for (const run of this.runs.values()) {
+      if (run.status !== "queued" && run.status !== "running") continue;
+      run.status = "failed";
+      run.errorCode = errorCode;
+      const session = this.sessions.find((item) => item.id === run.sessionId);
+      if (session) session.turnCount -= 1;
+      if (this.activeRunId === run.id) this.activeRunId = null;
+    }
+  }
+
   private succeed(run: StoredRun) {
     const session = this.sessions.find((item) => item.id === run.sessionId);
     const message: ChatMessage = {
@@ -368,6 +380,17 @@ export class ApiMock {
 
     return route.fallback();
   }
+}
+
+/** 테스트가 풀어 줄 때까지 응답을 붙잡아 둡니다. */
+export function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, opened };
+}
+
+export function unauthenticated(route: Route) {
+  return fail(route, "UNAUTHENTICATED");
 }
 
 export async function installApiMock(page: Page, options: MockOptions = {}) {

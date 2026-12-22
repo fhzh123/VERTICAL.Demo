@@ -51,6 +51,22 @@ describe("watchRun", () => {
     watcher.stop();
   });
 
+  it("확인 중에 화면을 잠깐 열었다 다시 숨기면 더 확인하지 않는다", async () => {
+    let answer = (_: Response) => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const watcher = watchRun("run", { onUpdate, onStop });
+    setHidden(true);
+    setHidden(false);
+    setHidden(true);
+    answer(json(running));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    watcher.stop();
+  });
+
   it("끝난 작업은 더 확인하지 않는다", async () => {
     fetchMock.mockImplementation(async () => json({ ...running, status: "succeeded" }));
     watchRun("run", { onUpdate, onStop });

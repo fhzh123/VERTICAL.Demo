@@ -14,8 +14,11 @@ import ThemeSync from "./theme-sync";
 import { useTrackNavigation } from "./under-construction";
 
 type UpdateLink = { slug: string; version: string; title: string; published_on: string };
-type Tab = "sessions" | "updates";
+type Tab = (typeof TABS)[number];
 type ShellProps = { updates: UpdateLink[]; children: React.ReactNode };
+
+const TABS = ["sessions", "updates"] as const;
+const other = (tab: Tab): Tab => (tab === "sessions" ? "updates" : "sessions");
 
 const LOGIN_PATHS = ["/agent/law", "/agent/proposal"];
 
@@ -46,8 +49,17 @@ function ShellLayout({ updates, children }: ShellProps) {
     setDrawer(false);
   }, [pathname]);
 
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLButtonElement | null>(null);
+  const drawerWasOpen = useRef(false);
   useEffect(() => {
     document.documentElement.dataset.drawer = drawer ? "open" : "closed";
+    // 닫힌 메뉴에 포커스가 남지 않게 여는 버튼으로 돌려줍니다. 새 화면이 이미 포커스를 가져갔으면 그대로 둡니다.
+    const active = document.activeElement;
+    if (drawerWasOpen.current && !drawer && (active === document.body || sidebarRef.current?.contains(active))) {
+      menuRef.current?.focus();
+    }
+    drawerWasOpen.current = drawer;
   }, [drawer]);
 
   useEffect(() => {
@@ -63,6 +75,14 @@ function ShellLayout({ updates, children }: ShellProps) {
   const openTab = (t: Tab) => {
     setTab(t);
     if (!isMobile() && !settings.sidebarOpen) updateSettings({ sidebarOpen: true });
+  };
+
+  const onTabKeyDown = (e: React.KeyboardEvent) => {
+    const target = { ArrowLeft: other(tab), ArrowRight: other(tab), Home: TABS[0], End: TABS[1] }[e.key];
+    if (!target) return;
+    e.preventDefault();
+    setTab(target);
+    document.getElementById(`tab-${target}`)?.focus();
   };
 
   const expanded = settings.sidebarOpen;
@@ -126,7 +146,7 @@ function ShellLayout({ updates, children }: ShellProps) {
   return (
     <div className="shell" onClickCapture={onClickCapture} onInputCapture={onInputCapture} onKeyDownCapture={onKeyDownCapture}>
       <ThemeSync />
-      <aside className="sidebar" aria-label="사이드바">
+      <aside className="sidebar" aria-label="사이드바" ref={sidebarRef}>
         <div className="sb-top">
           <Link href="/" className="brand">
             <MascotAvatar size={26} />
@@ -167,13 +187,14 @@ function ShellLayout({ updates, children }: ShellProps) {
           </CollapsedOnly>
         </div>
 
-        <div className="sb-tabs" role="tablist" aria-label="목록 종류">
+        <div className="sb-tabs" role="tablist" aria-label="목록 종류" onKeyDown={onTabKeyDown}>
           <button
             className="sb-tab"
             role="tab"
             id="tab-sessions"
             aria-controls="panel-list"
             aria-selected={tab === "sessions"}
+            tabIndex={tab === "sessions" ? 0 : -1}
             onClick={() => setTab("sessions")}
           >
             세션
@@ -184,6 +205,7 @@ function ShellLayout({ updates, children }: ShellProps) {
             id="tab-updates"
             aria-controls="panel-list"
             aria-selected={tab === "updates"}
+            tabIndex={tab === "updates" ? 0 : -1}
             onClick={() => setTab("updates")}
           >
             업데이트
@@ -213,7 +235,7 @@ function ShellLayout({ updates, children }: ShellProps) {
 
       <main className="main" id="content" tabIndex={-1}>
         <div className="mobile-bar">
-          <button className="icon-btn" onClick={toggle} aria-label="메뉴 열기" aria-expanded={drawer}>
+          <button ref={menuRef} className="icon-btn" onClick={toggle} aria-label="메뉴 열기" aria-expanded={drawer}>
             <IconPanel />
           </button>
           <Link href="/" className="brand">
