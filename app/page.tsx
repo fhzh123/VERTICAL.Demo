@@ -29,7 +29,10 @@ export default async function Home() {
               <img src={`/mascot/${agent.id}.jpg`} alt="" width={626} height={554} />
             </span>
             <span className="agent-copy">
-              <span className="agent-name">{agent.name}</span>
+              <span className="agent-name">
+                {agent.name}
+                {agent.id === "finance" && <span className="agent-badge">준비 중</span>}
+              </span>
               <span className="agent-role">{descriptions[agent.id]}</span>
             </span>
             <span className="agent-arrow">
