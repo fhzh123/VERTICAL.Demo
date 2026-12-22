@@ -200,6 +200,10 @@ async function main() {
     }
     console.log("비밀번호를 바꿨습니다.");
   } else if (command === "set-slack") {
+    // Agent API가 다른 형식을 거절하므로, 잘못 넣으면 그 계정의 모든 질문이 실패합니다.
+    if (!values.clear && !/^[UW][A-Z0-9]+$/.test(slackUserId ?? "")) {
+      throw new AccountError("Slack 사용자 ID는 U 또는 W로 시작하는 대문자와 숫자입니다.");
+    }
     const { error } = await client.from("profiles")
       .update({ slack_user_id: values.clear ? null : slackUserId })
       .eq("user_id", userId)
