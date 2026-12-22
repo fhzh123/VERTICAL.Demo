@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiErrorResponse, ApiUser, LoginRequest, LoginResponse, MeResponse } from "@/lib/api-types";
+import { onLoginExpired, startLoginGeneration } from "@/lib/login-session";
 import LoginDialog from "./login-dialog";
 
 type Usage = { sessions: number; maxSessions: number };
@@ -24,8 +25,6 @@ type Auth = AuthState & {
   closeLogin: () => void;
   /** 로그인한 사용자는 바로 이동하고, Guest는 로그인한 뒤 이동합니다. */
   goWithLogin: (next: string, trigger?: HTMLElement | null) => Promise<void>;
-  /** API가 401을 돌려줬을 때 부릅니다. 화면을 그대로 둔 채 로그인 창만 띄웁니다. */
-  sessionExpired: () => void;
   /** 사용자와 사용량을 다시 가져옵니다. */
   refresh: () => Promise<AuthState>;
   /** 성공하면 첫 화면을 새로 엽니다. 실패하면 false. */
@@ -61,6 +60,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const expiredEmailRef = useRef<string | null>(null);
 
   const apply = useCallback((next: AuthState) => {
+    if (next.status === "user" && stateRef.current.status === "guest") startLoginGeneration();
     stateRef.current = next;
     setState(next);
   }, []);
@@ -130,12 +130,19 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     [openLogin, router],
   );
 
-  const sessionExpired = useCallback(() => {
-    versionRef.current++;
-    if (stateRef.current.user) expiredEmailRef.current = stateRef.current.user.email;
-    apply(GUEST);
-    openLogin();
-  }, [apply, openLogin]);
+  // 401이 오면 화면을 그대로 둔 채 로그인 창만 띄웁니다. 같은 만료에서 401이 여러 번 와도 처음 한 번만 처리해서
+  // 이미 열린 로그인 요청을 바꾸거나, 사용자가 닫은 창을 다시 열지 않습니다.
+  useEffect(
+    () =>
+      onLoginExpired(() => {
+        if (stateRef.current.status === "guest") return;
+        versionRef.current++;
+        if (stateRef.current.user) expiredEmailRef.current = stateRef.current.user.email;
+        apply(GUEST);
+        if (!requestRef.current) openLogin();
+      }),
+    [apply, openLogin],
+  );
 
   const login = useCallback(
     async (credentials: LoginRequest): Promise<string | null> => {
@@ -192,8 +199,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const auth = useMemo<Auth>(
-    () => ({ ...state, openLogin, closeLogin, goWithLogin, sessionExpired, refresh, logout }),
-    [state, openLogin, closeLogin, goWithLogin, sessionExpired, refresh, logout],
+    () => ({ ...state, openLogin, closeLogin, goWithLogin, refresh, logout }),
+    [state, openLogin, closeLogin, goWithLogin, refresh, logout],
   );
 
   return (

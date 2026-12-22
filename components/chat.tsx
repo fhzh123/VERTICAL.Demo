@@ -6,10 +6,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { getAgent, type AgentId } from "@/lib/agents";
-import { api, ApiError, runErrorMessage } from "@/lib/api-client";
+import { ApiError, runErrorMessage } from "@/lib/api-client";
 import type { Attachment, ChatMessage, ChatRequest, ChatResponse, RunStage, RunStatus, SessionDetailResponse } from "@/lib/api-types";
 import { rejectReason } from "@/lib/attachments";
 import { formatElapsed, MAX_SESSIONS, MAX_TURNS, progressLabel, safeLink } from "@/lib/chat-view";
+import { api, loginGeneration, trackExpiry } from "@/lib/login-session";
 import { isActive, watchRun } from "@/lib/run-watcher";
 import { refreshSessions, useSessionsState } from "@/lib/store";
 import { uploadAttachment } from "@/lib/upload";
@@ -20,11 +21,15 @@ import { MascotAvatar } from "./mascot-avatar";
 type Run = { id: string; status: RunStatus; stage: RunStage | null; errorCode: string | null };
 type Conversation = { id: string; title: string; turnCount: number; messages: ChatMessage[]; run: Run | null };
 type Draft = { file: File; uploaded?: Attachment };
+type LoadResult = "done" | "failed" | "outdated";
 type LoadState = "idle" | "loading" | "missing" | "error";
 type Outgoing = { content: string; draft?: Draft | null; attachment?: Attachment; retryOf?: string };
 
 const SESSION_LIMIT_TEXT = new ApiError("SESSION_LIMIT", 409).message;
 const TURN_LIMIT_TEXT = new ApiError("TURN_LIMIT", 409).message;
+
+const RELOAD_FIRST_MS = 1000;
+const RELOAD_MAX_MS = 30_000;
 
 const CSS = `
 .chat .send{margin-left:auto}
@@ -54,7 +59,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
   const params = useSearchParams();
   const paramSession = params.get("s");
   const paramPrompt = params.get("q");
-  const { status: account, openLogin, sessionExpired } = useAuth();
+  const { status: account, openLogin } = useAuth();
   const { sessions } = useSessionsState(account);
 
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -66,10 +71,12 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
   const [notice, setNotice] = useState("");
 
   const openIdRef = useRef<string | null>(null);
+  const shownRef = useRef<string | null>(null);
   // 화면이 다른 대화로 바뀌면 번호가 올라가고, 앞 대화의 늦은 응답은 버려집니다.
   const viewRef = useRef(0);
   const loadSeqRef = useRef(0);
-  const loadRef = useRef<(id: string, quiet?: boolean) => Promise<void>>(async () => undefined);
+  const loadRef = useRef<(id: string, quiet?: boolean) => Promise<LoadResult>>(async () => "outdated");
+  const syncSeqRef = useRef(0);
   const watcherRef = useRef<ReturnType<typeof watchRun> | null>(null);
   const uploadRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
@@ -81,15 +88,28 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
 
   const leave = useCallback(() => {
     viewRef.current++;
+    syncSeqRef.current++;
     openIdRef.current = null;
     watcherRef.current?.stop();
     watcherRef.current = null;
     uploadRef.current?.abort();
   }, []);
 
+  /** 보고 있는 대화를 서버 값으로 맞춥니다. 실패하면 받을 때까지 간격을 늘려 가며 다시 조회합니다. */
+  const sync = useCallback(async (id: string) => {
+    const seq = ++syncSeqRef.current;
+    for (let delay = RELOAD_FIRST_MS; ; delay = Math.min(delay * 2, RELOAD_MAX_MS)) {
+      // 보내는 중에 받은 내용은 새 질문을 덮을 수 있어 다음 차례로 미룹니다.
+      if (!busyRef.current && (await loadRef.current(id, true)) === "done") return;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (seq !== syncSeqRef.current) return;
+    }
+  }, []);
+
   const watch = useCallback(
     (sessionId: string, runId: string) => {
       const view = viewRef.current;
+      syncSeqRef.current++;
       watcherRef.current?.stop();
       watcherRef.current = watchRun(runId, {
         onUpdate: ({ status, stage, errorCode, message }) => {
@@ -102,46 +122,48 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
           if (isActive(status)) return;
           setStopping(false);
           // 실패하면 질문 횟수가 돌아오므로 서버 값을 다시 받습니다.
-          void loadRef.current(sessionId, true);
+          void sync(sessionId);
           void refreshSessions();
         },
         onStop: (err) => {
           if (view !== viewRef.current) return;
           setStopping(false);
-          if (err.status === 401) sessionExpired();
-          else void loadRef.current(sessionId);
+          // 401이면 다시 로그인한 뒤 이어집니다.
+          if (err.status !== 401) void loadRef.current(sessionId);
         },
       });
     },
-    [sessionExpired],
+    [sync],
   );
 
   const load = useCallback(
-    async (id: string, quiet = false) => {
+    async (id: string, quiet = false): Promise<LoadResult> => {
       const view = viewRef.current;
       const request = ++loadSeqRef.current;
       const outdated = () => view !== viewRef.current || request !== loadSeqRef.current;
       if (!quiet) setLoadState("loading");
       try {
         const { session, messages, latestRun } = await api<SessionDetailResponse>(`/api/sessions/${encodeURIComponent(id)}`);
-        if (outdated()) return;
+        if (outdated()) return "outdated";
         if (session.agent !== agentId) {
           router.replace(`/agent/${session.agent}?s=${session.id}`);
-          return;
+          return "done";
         }
         openIdRef.current = session.id;
         setConversation({ id: session.id, title: session.title, turnCount: session.turnCount, messages, run: latestRun });
         setLoadState("idle");
         if (latestRun && isActive(latestRun.status)) watch(session.id, latestRun.id);
+        return "done";
       } catch (err) {
-        if (outdated()) return;
-        if (err instanceof ApiError && err.status === 401) {
-          setLoadState("idle");
-          sessionExpired();
-        } else if (!quiet) setLoadState(err instanceof ApiError && err.status === 404 ? "missing" : "error");
+        if (outdated()) return "outdated";
+        const status = err instanceof ApiError ? err.status : 0;
+        if (status === 401) setLoadState("idle");
+        else if (!quiet) setLoadState(status === 404 ? "missing" : "error");
+        // 401은 다시 로그인하면 불러오고, 404는 다시 물어도 같습니다.
+        return status === 401 || status === 404 ? "done" : "failed";
       }
     },
-    [agentId, router, sessionExpired, watch],
+    [agentId, router, watch],
   );
   useEffect(() => {
     loadRef.current = load;
@@ -149,10 +171,17 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
 
   // 주소의 대화가 바뀌면 그 대화를 불러옵니다. 방금 만든 대화면 그대로 둡니다.
   useEffect(() => {
+    const shown = `${agentId}/${paramSession ?? ""}`;
+    const moved = shownRef.current !== null && shownRef.current !== shown;
+    shownRef.current = shown;
     if (paramSession && openIdRef.current === paramSession) return;
     leave();
     setConversation(null);
-    setDraft(null);
+    // 쓰던 글과 파일이 다른 대화로 따라가지 않게 함께 비웁니다.
+    if (moved) {
+      setInput("");
+      setDraft(null);
+    }
     setNotice("");
     setStopping(false);
     if (paramSession) void load(paramSession);
@@ -165,8 +194,10 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
   useEffect(() => {
     const before = accountRef.current;
     accountRef.current = account;
-    if (account === "user" && before === "guest" && paramSession) void load(paramSession, openIdRef.current === paramSession);
-  }, [account, paramSession, load]);
+    if (account !== "user" || before !== "guest" || !paramSession) return;
+    if (openIdRef.current === paramSession) void sync(paramSession);
+    else void load(paramSession);
+  }, [account, paramSession, load, sync]);
 
   useEffect(() => {
     if (paramPrompt && !paramSession) {
@@ -226,6 +257,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
     if (guest) return openLogin();
 
     const view = viewRef.current;
+    const login = loginGeneration();
     const sessionId = openIdRef.current ?? undefined;
     const file = outgoingDraft?.file;
     // 응답을 못 받고 다시 보내도 질문이 두 번 저장되지 않게 같은 요청에는 같은 번호를 씁니다.
@@ -242,7 +274,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
         const controller = new AbortController();
         uploadRef.current = controller;
         setPhase("uploading");
-        sent = await uploadAttachment(agentId, file, controller.signal);
+        sent = await trackExpiry(() => uploadAttachment(agentId, file, controller.signal));
         if (controller.signal.aborted) return;
         const uploaded = sent;
         setDraft((d) => (d?.file === file ? { file, uploaded } : d));
@@ -283,10 +315,8 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
     } catch (err) {
       if (uploadRef.current?.signal.aborted) return;
       if (err instanceof ApiError) {
-        if (err.status === 401) {
-          sessionExpired();
-          return;
-        }
+        // 만료되면 로그인 창이 뜨므로 문구는 생략합니다. 이미 다시 로그인했으면 보내지 못했다고 알립니다.
+        if (err.code === "UNAUTHENTICATED" && login === loginGeneration()) return;
         // 올려 둔 파일을 서버가 찾지 못한 경우일 수 있어 다음에는 새로 올립니다.
         if (err.code === "INVALID_FILE") setDraft((d) => d && { file: d.file });
         if (err.code === "SESSION_LIMIT") void refreshSessions();
@@ -317,8 +347,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
       await watcherRef.current?.check();
     } catch (err) {
       if (view !== viewRef.current) return;
-      if (err instanceof ApiError && err.status === 401) sessionExpired();
-      else setNotice(errorText(err));
+      if (!(err instanceof ApiError && err.status === 401)) setNotice(errorText(err));
     } finally {
       if (view === viewRef.current) setStopping(false);
     }
@@ -394,6 +423,11 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
             </li>
           </ul>
         )}
+        {draft && !input.trim() && phase === "idle" && (
+          <p className="attachment-status" role="status">
+            파일과 함께 보낼 요청을 적어 주세요.
+          </p>
+        )}
         {phase === "uploading" && (
           <p className="attachment-status" role="status">
             파일을 올리는 중
@@ -466,7 +500,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
             새 대화 시작하기
           </Link>
         ) : (
-          <button type="button" className="btn" onClick={() => paramSession && void load(paramSession)}>
+          <button type="button" className="btn" onClick={() => (guest ? openLogin() : paramSession && void load(paramSession))}>
             다시 불러오기
           </button>
         )}

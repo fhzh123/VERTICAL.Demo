@@ -42,7 +42,7 @@ const CSS = `
 `;
 
 export default function SessionList() {
-  const { status: account, sessionExpired } = useAuth();
+  const { status: account } = useAuth();
   const { status, sessions } = useSessionsState(account);
   const params = useSearchParams();
   const router = useRouter();
@@ -79,7 +79,6 @@ export default function SessionList() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setConfirming(null);
-        sessionExpired();
       } else {
         setFailed(true);
       }

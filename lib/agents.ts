@@ -32,7 +32,7 @@ export const AGENTS: Agent[] = [
     name: "법률 에이전트",
     role: "사건 시나리오로 법률의견서, 소장, 내용증명 초안 작성",
     greeting: "어떤 사건을 정리할까요?",
-    placeholder: "사건 내용을 적거나 시나리오 파일을 첨부해 주세요",
+    placeholder: "사건 내용과 요청을 적어 주세요. 시나리오 파일은 함께 첨부할 수 있어요",
     examples: [
       "의뢰인에게 줄 법률의견서 써줘",
       "원고 입장에서 소장 써줘",
@@ -51,7 +51,7 @@ export const AGENTS: Agent[] = [
     name: "제안서 에이전트",
     role: "사내 문서 질의응답, RFP로 win theme과 목차 초안 작성",
     greeting: "어떤 제안을 준비하나요?",
-    placeholder: "질문을 적거나 RFP PDF를 첨부해 주세요",
+    placeholder: "질문을 적어 주세요. RFP PDF는 함께 첨부할 수 있어요",
     examples: [
       "자동 레드티밍 파이프라인은 어떤 구조야?",
       "우리 회사 논문은 어떤 거 썼어?",

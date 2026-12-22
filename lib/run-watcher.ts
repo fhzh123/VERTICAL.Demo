@@ -1,5 +1,6 @@
-import { api, ApiError } from "./api-client";
+import { ApiError } from "./api-client";
 import type { RunResponse, RunStatus } from "./api-types";
+import { api } from "./login-session";
 
 export const POLL_INTERVAL_MS = 2000;
 
@@ -46,11 +47,12 @@ export function watchRun(runId: string, { onUpdate, onStop }: Handlers) {
     } finally {
       checking = false;
       if (!controller.signal.aborted) {
-        if (again) {
-          again = false;
-          void check();
-        } else if (!document.hidden) {
-          timer = setTimeout(check, POLL_INTERVAL_MS);
+        const now = again;
+        again = false;
+        // 숨은 화면에서는 예약하지 않습니다. 다시 보이면 onVisibility가 바로 확인합니다.
+        if (!document.hidden) {
+          if (now) void check();
+          else timer = setTimeout(check, POLL_INTERVAL_MS);
         }
       }
     }

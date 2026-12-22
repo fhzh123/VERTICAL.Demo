@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { api, ApiError } from "./api-client";
+import { ApiError } from "./api-client";
 import type { ChatAgent, SessionListResponse, SessionSummary } from "./api-types";
+import { api, loginGeneration } from "./login-session";
 
 export type Theme = "light" | "dark" | "system";
 export type Settings = { theme: Theme; sidebarOpen: boolean };
@@ -92,13 +93,18 @@ export function toSession(s: SessionSummary): Session {
 export async function refreshSessions() {
   const request = ++latestRequest;
   pendingRequest = request;
+  const login = loginGeneration();
   try {
     const { sessions } = await api<SessionListResponse>("/api/sessions");
     if (request !== latestRequest) return;
     setSessions({ status: "ready", sessions: sessions.map(toSession).sort((a, b) => b.updatedAt - a.updatedAt) });
   } catch (err) {
     if (request !== latestRequest) return;
-    if (err instanceof ApiError && err.status === 401) clearSessions();
+    if (err instanceof ApiError && err.status === 401) {
+      // 기다리는 사이에 다시 로그인했으면 새 로그인으로 한 번 더 받습니다.
+      if (login !== loginGeneration()) void refreshSessions();
+      else clearSessions();
+    }
     else if (sessionsState.status !== "ready") setSessions({ status: "error", sessions: [] });
   } finally {
     if (pendingRequest === request) pendingRequest = 0;
