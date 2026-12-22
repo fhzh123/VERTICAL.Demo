@@ -175,6 +175,11 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
     }
   }, [paramPrompt, paramSession]);
 
+  // 세션을 지워 자리가 나면 한도 안내를 거둡니다.
+  useEffect(() => {
+    if (sessions.length < MAX_SESSIONS) setNotice((n) => (n === SESSION_LIMIT_TEXT ? "" : n));
+  }, [sessions.length]);
+
   // 입력창 높이 자동 조절
   useLayoutEffect(() => {
     const el = textareaRef.current;

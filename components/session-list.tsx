@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { AGENTS } from "@/lib/agents";
 import { deleteSession, refreshSessions, useSessionsState, type Session } from "@/lib/store";
+import { ApiError } from "@/lib/api-client";
 import { MAX_SESSIONS } from "@/lib/chat-view";
 import { useAuth } from "./auth-provider";
 import { IconTrash } from "./icons";
@@ -41,7 +42,7 @@ const CSS = `
 `;
 
 export default function SessionList() {
-  const { status: account } = useAuth();
+  const { status: account, sessionExpired } = useAuth();
   const { status, sessions } = useSessionsState(account);
   const params = useSearchParams();
   const router = useRouter();
@@ -75,8 +76,13 @@ export default function SessionList() {
       setConfirming(null);
       // 지우는 동안 다른 대화로 옮겼을 수 있어 지금 주소를 다시 봅니다.
       if (new URLSearchParams(window.location.search).get("s") === s.id) router.push(`/agent/${s.agent}`);
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setConfirming(null);
+        sessionExpired();
+      } else {
+        setFailed(true);
+      }
     } finally {
       setDeleting(false);
     }
