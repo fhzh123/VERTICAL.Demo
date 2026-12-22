@@ -2,6 +2,8 @@ import { expect, type Page } from "@playwright/test";
 import { TEST_USER } from "./api-mock";
 
 export async function openSidebarIfNeeded(page: Page) {
+  // 서랍이 이미 열려 있으면 메뉴 단추가 가려져 누를 수 없습니다.
+  if (await page.locator(".scrim").isVisible().catch(() => false)) return;
   const menu = page.getByRole("button", { name: "메뉴 열기" });
   if (await menu.isVisible().catch(() => false)) {
     await menu.click();
