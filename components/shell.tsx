@@ -114,8 +114,17 @@ function ShellLayout({ updates, children }: ShellProps) {
     openLogin({ trigger: e.target });
   };
 
+  // 예시 질문처럼 이미 채워진 글을 Enter로 보내는 경우입니다.
+  const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    if (status !== "guest" || !needsLogin || !(e.target instanceof HTMLTextAreaElement)) return;
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openLogin({ trigger: e.target });
+  };
+
   return (
-    <div className="shell" onClickCapture={onClickCapture} onInputCapture={onInputCapture}>
+    <div className="shell" onClickCapture={onClickCapture} onInputCapture={onInputCapture} onKeyDownCapture={onKeyDownCapture}>
       <ThemeSync />
       <aside className="sidebar" aria-label="사이드바">
         <div className="sb-top">

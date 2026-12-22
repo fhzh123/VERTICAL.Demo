@@ -78,6 +78,13 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
       /* 연결이 끊긴 동안에는 알고 있던 상태를 유지 */
     }
     if (version === versionRef.current) {
+      // 다른 탭에서 로그아웃하거나 계정을 바꾼 경우에도 앞사람의 대화를 남기지 않습니다.
+      const previous = stateRef.current.user?.email;
+      if (previous && next?.user && next.user.email !== previous) {
+        window.location.assign("/");
+        return stateRef.current;
+      }
+      if (previous && next?.status === "guest") expiredEmailRef.current = previous;
       if (next) apply(next);
       else if (stateRef.current.status === "loading") apply(GUEST);
     }
