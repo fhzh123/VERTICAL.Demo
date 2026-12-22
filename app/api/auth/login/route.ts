@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
 import type { LoginResponse } from "../../../../lib/api-types";
 import { withAuth } from "../../../../lib/server/auth";
+import { clearLoginPair, recordLoginAttempt } from "../../../../lib/server/db";
 import { ApiError, json, readJson } from "../../../../lib/server/http";
-import { clearLoginFailures, recordLoginAttempt } from "../../../../lib/server/login-limit";
+import { loginAttemptKeys } from "../../../../lib/server/login-limit";
 
 function loginFailed() {
   return new ApiError("UNAUTHENTICATED", "이메일 또는 비밀번호가 맞지 않습니다.");
@@ -17,7 +18,8 @@ export function POST(request: NextRequest) {
       throw new ApiError("INVALID_INPUT");
     }
 
-    recordLoginAttempt(request, email);
+    const keys = loginAttemptKeys(request, email);
+    await recordLoginAttempt(keys);
     const { data, error } = await auth.client.auth.signInWithPassword({ email, password });
     if (error?.status === 429) throw new ApiError("TOO_MANY_ATTEMPTS");
     if (error?.status === 0 || (error?.status ?? 0) >= 500) throw new ApiError("AGENT_OFFLINE");
@@ -29,7 +31,7 @@ export function POST(request: NextRequest) {
       throw loginFailed();
     }
 
-    clearLoginFailures(email);
+    if (keys.p_pair_key !== null) await clearLoginPair(keys.p_pair_key);
     return json<LoginResponse>({ user: account.user });
   }, { keepCookiesOnError: false });
 }

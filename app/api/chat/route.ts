@@ -12,6 +12,11 @@ export function POST(request: NextRequest) {
         typeof content !== "string" || !content.trim() || content.includes("\0")) {
       throw new ApiError("INVALID_INPUT");
     }
+    const maxCharacters = 20_000;
+    if (content.length > 2 * maxCharacters ||
+        (content.length > maxCharacters && [...content].length > maxCharacters)) {
+      throw new ApiError("INVALID_INPUT", "질문은 20,000자까지 보낼 수 있습니다.");
+    }
 
     if (sessionId && await db.sessionAgent(sessionId) !== agent) throw new ApiError("INVALID_INPUT");
     const previous = await db.previousTurn(clientRequestId);

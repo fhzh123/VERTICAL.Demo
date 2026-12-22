@@ -10,6 +10,7 @@ import { GET as session, DELETE as deleteSession } from "../../app/api/sessions/
 import { GET as run } from "../../app/api/runs/[id]/route";
 import { POST as cancel } from "../../app/api/runs/[id]/cancel/route";
 import { POST as upload } from "../../app/api/uploads/route";
+import { uploadAttachment } from "../../lib/upload";
 
 const auth = vi.hoisted(() => ({
   getClaims: vi.fn(),
@@ -114,6 +115,9 @@ beforeEach(() => {
       return Response.json([accountProfile]);
     }
     if (url.pathname === "/rest/v1/rpc/expire_stale_runs") return Response.json(0);
+    if (url.pathname === "/rest/v1/rpc/record_login_attempt" ||
+        url.pathname === "/rest/v1/rpc/clear_login_pair") return new Response(null, { status: 204 });
+    if (url.pathname === "/rest/v1/rpc/stale_chat_attachments") return Response.json([]);
     if (url.pathname === "/rest/v1/chat_sessions" || url.pathname === "/rest/v1/agent_runs") {
       expect(url.searchParams.get("user_id")).toBe(`eq.${account}`);
       return Response.json([]);
@@ -137,7 +141,6 @@ describe("cookie authentication", () => {
     expect(await guest.json()).toEqual({ user: null });
 
     const responses = await Promise.all([
-      logout(request("/api/auth/logout", "POST")),
       sessions(request("/api/sessions")),
       session(request(`/api/sessions/${sessionId}`), context(sessionId)),
       deleteSession(request(`/api/sessions/${sessionId}`, "DELETE"), context(sessionId)),
@@ -205,21 +208,74 @@ describe("cookie authentication", () => {
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
-  it("returns 429 after five failed attempts for a normalized email", async () => {
+  it("uses the same private counters across a trusted IPv6 /64 and maps the DB limit to 429", async () => {
+    vi.stubEnv("VERCEL", "1");
     auth.signInWithPassword.mockResolvedValue({ data: { user: null }, error: { status: 400 } });
-    const email = `${randomUUID()}@example.test`;
-    for (let index = 0; index < 5; index++) {
-      await expectError(await login(request("/api/auth/login", "POST", {
-        email, password: randomUUID(),
-      })), 401, "UNAUTHENTICATED");
-    }
-    await expectError(await login(request("/api/auth/login", "POST", {
-      email: email.toUpperCase(), password: randomUUID(),
-    })), 429, "TOO_MANY_ATTEMPTS");
-    expect(auth.signInWithPassword).toHaveBeenCalledTimes(5);
+    const keys: object[] = [];
+    handleBackend = (url, init) => {
+      if (url.pathname !== "/rest/v1/rpc/record_login_attempt") return;
+      keys.push(JSON.parse(String(init.body)));
+      return keys.length < 2 ? new Response(null, { status: 204 })
+        : Response.json({ code: "P0001", message: "TOO_MANY_ATTEMPTS" }, { status: 400 });
+    };
+    const first = request("/api/auth/login", "POST", { email: "Fixture@Example.test", password: randomUUID() });
+    first.headers.set("x-vercel-forwarded-for", "2001:0db8:0000:0001::1");
+    await expectError(await login(first), 401, "UNAUTHENTICATED");
+    const second = request("/api/auth/login", "POST", { email: "fixture@example.test", password: randomUUID() });
+    second.headers.set("x-vercel-forwarded-for", "2001:db8:0:1:ba00::2");
+    await expectError(await login(second), 429, "TOO_MANY_ATTEMPTS");
+    expect(auth.signInWithPassword).toHaveBeenCalledTimes(1);
+    expect(keys[0]).toEqual({
+      p_email_key: expect.stringMatching(/^[a-f0-9]{64}$/),
+      p_ip_key: expect.stringMatching(/^[a-f0-9]{64}$/),
+      p_pair_key: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(keys[1]).toEqual(keys[0]);
   });
 
-  it("clears the signed-in device's cookie on logout", async () => {
+  it("fails closed on a limiter outage and ignores IP headers outside Vercel", async () => {
+    vi.stubEnv("VERCEL", "0");
+    handleBackend = (url, init) => {
+      if (url.pathname !== "/rest/v1/rpc/record_login_attempt") return;
+      expect(JSON.parse(String(init.body))).toMatchObject({ p_ip_key: null, p_pair_key: null });
+      return Response.json({ code: "XX000", message: "fixture" }, { status: 500 });
+    };
+    const attempt = request("/api/auth/login", "POST", { email: "fixture@example.test", password: randomUUID() });
+    attempt.headers.set("x-vercel-forwarded-for", "192.0.2.1");
+    await expectError(await login(attempt), 503, "AGENT_OFFLINE");
+    expect(auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("clears just the recorded pair after a successful login", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const order: string[] = [];
+    let recordedPair: string;
+    auth.signInWithPassword.mockImplementation(async () => {
+      order.push("auth");
+      return { data: { user: { id: account } }, error: null };
+    });
+    handleBackend = (url, init) => {
+      if (url.pathname === "/rest/v1/rpc/record_login_attempt") {
+        order.push("record");
+        recordedPair = JSON.parse(String(init.body)).p_pair_key;
+        expect(recordedPair).toMatch(/^[a-f0-9]{64}$/);
+        return new Response(null, { status: 204 });
+      }
+      if (url.pathname === "/rest/v1/rpc/clear_login_pair") {
+        order.push("clear");
+        expect(JSON.parse(String(init.body))).toEqual({ p_pair_key: recordedPair });
+        return new Response(null, { status: 204 });
+      }
+    };
+    const attempt = request("/api/auth/login", "POST", { email: "fixture@example.test", password: randomUUID() });
+    attempt.headers.set("x-vercel-forwarded-for", "192.0.2.1");
+    expect((await login(attempt)).status).toBe(200);
+    expect(order).toEqual(["record", "auth", "clear"]);
+  });
+
+  it("clears the device's cookie without looking up the account", async () => {
+    auth.getClaims.mockRejectedValue(new Error("fixture"));
+    handleBackend = () => Response.json({}, { status: 503 });
     auth.signOut.mockImplementation(async () => {
       auth.setCookies([{ name: "fixture-session", value: "", options: { maxAge: 0 } }]);
       return { error: null };
@@ -228,6 +284,8 @@ describe("cookie authentication", () => {
     expect(response.status).toBe(204);
     expect(response.cookies.get("fixture-session")?.maxAge).toBe(0);
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(auth.getClaims).not.toHaveBeenCalled();
+    expect(fetchBackend).not.toHaveBeenCalled();
   });
 });
 
@@ -333,6 +391,19 @@ describe("scoped sessions and runs", () => {
     expect(fetchBackend).toHaveBeenCalledTimes(1);
   });
 
+  it("accepts 20,000 Unicode characters and rejects a longer question before submitting it", async () => {
+    const atLimit = "🙂".repeat(20_000);
+    handleBackend = (url, init) => {
+      if (url.pathname !== "/rest/v1/rpc/start_chat_turn") return;
+      expect(JSON.parse(String(init.body)).p_content).toBe(atLimit);
+      return Response.json({ session_id: sessionId, run_id: runId, turn_count: 1 });
+    };
+    expect((await chat(request("/api/chat", "POST", payload({ content: atLimit })))).status).toBe(202);
+    await expectError(await chat(request("/api/chat", "POST", payload({ content: atLimit + "a" }))),
+      400, "INVALID_INPUT");
+    expect(fetchBackend.mock.calls.filter(([url]) => String(url).endsWith("/rpc/start_chat_turn"))).toHaveLength(1);
+  });
+
   it("returns the original run when a request ID is retried", async () => {
     handleBackend = (url) => {
       if (url.pathname === "/rest/v1/agent_runs") {
@@ -361,6 +432,49 @@ describe("scoped sessions and runs", () => {
 
 describe("attachments", () => {
   const mebibyte = 1024 * 1024;
+
+  it("uses the bucket's markdown MIME type when the browser supplies no type", async () => {
+    const file = new File(["fixture"], "fixture.md");
+    expect(file.type).toBe("");
+    const signedUrl = backend + "/signed-upload";
+    const path = `${account}/${attachmentId}.md`;
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      if (url === "/api/uploads") {
+        expect(JSON.parse(init.body)).toMatchObject({ type: "text/markdown" });
+        return Response.json({ signedUrl, path });
+      }
+      expect(url).toBe(signedUrl);
+      expect(new Headers(init.headers).get("content-type")).toBe("text/markdown");
+      expect(init.body).toBe(file);
+      return new Response(null, { status: 200 });
+    }));
+    expect(await uploadAttachment("law", file, new AbortController().signal)).toMatchObject({ path, type: "text/markdown" });
+  });
+
+  it.each(["lookup", "delete", "none"])("signs an upload after best-effort cleanup (%s)", async (failure) => {
+    const operations: string[] = [];
+    handleBackend = (url, init) => {
+      if (url.pathname === "/rest/v1/rpc/stale_chat_attachments") {
+        operations.push("lookup");
+        expect(JSON.parse(String(init.body))).toEqual({ p_user_id: account });
+        return failure === "lookup" ? Response.json({ code: "XX000" }, { status: 500 })
+          : Response.json([storedPath, `${otherAccount}/${attachmentId}.txt`]);
+      }
+      if (url.pathname === "/storage/v1/object/chat-attachments") {
+        operations.push("delete");
+        expect(JSON.parse(String(init.body))).toEqual({ prefixes: [storedPath] });
+        return failure === "delete" ? Response.json({ message: "fixture" }, { status: 500 }) : Response.json([]);
+      }
+      if (url.pathname.startsWith("/storage/v1/object/upload/sign/")) {
+        operations.push("sign");
+        return Response.json({ url: url.pathname.replace("/storage/v1", "") + `?token=${randomUUID()}` });
+      }
+    };
+    expect((await upload(request("/api/uploads", "POST", {
+      agent: "law", name: "fixture.txt", size: 10, type: "text/plain",
+    }))).status).toBe(200);
+    expect(operations).toEqual(failure === "lookup" ? ["lookup", "sign"] : ["lookup", "delete", "sign"]);
+  });
 
   it.each([
     { agent: "proposal", name: "file.txt", size: 1, type: "text/plain" },

@@ -65,7 +65,8 @@ class ChatDatabaseTests(unittest.TestCase):
         self.assertIn(error, result.stderr)
 
     def setUp(self):
-        self.query("truncate auth.users cascade; truncate public.worker_status", role="postgres")
+        self.query("truncate auth.users cascade; truncate public.worker_status, public.login_attempts, "
+                   "storage.objects", role="postgres")
         self.user = self.create_profile()
         self.query(f"insert into worker_status values ('{WORKER}', clock_timestamp())")
 
@@ -75,11 +76,12 @@ class ChatDatabaseTests(unittest.TestCase):
         self.query(f"insert into profiles values ('{user}', '{user}@example.invalid', 'fixture')")
         return user
 
-    def start_sql(self, *, user=None, session=None, request=None, agent="law"):
+    def start_sql(self, *, user=None, session=None, request=None, agent="law",
+                  content="'fixture'", attachment="null"):
         session_param = f"'{session}'" if session else "null"
         return (
             "select * from start_chat_turn("
-            f"'{user or self.user}', {session_param}, '{agent}', 'fixture', null, '{request or uuid4()}')"
+            f"'{user or self.user}', {session_param}, '{agent}', {content}, {attachment}, '{request or uuid4()}')"
         )
 
     def start(self, **kwargs):
@@ -240,12 +242,88 @@ class ChatDatabaseTests(unittest.TestCase):
         self.assertEqual(self.query(f"select status from agent_runs where id = '{queued_again}'"), "failed")
         self.assertEqual(self.query("select sum(turn_count) from chat_sessions"), "0")
 
+    def test_login_pair_limits_concurrent_requests_and_can_be_cleared(self):
+        email, ip, pair = (f"{number:064x}" for number in (1, 2, 3))
+        command = f"select record_login_attempt('{email}', '{ip}', '{pair}')"
+        results = self.submit_concurrently([command] * 20)
+        self.assertEqual(sum(result.returncode == 0 for result in results), 5)
+        self.assertTrue(all("TOO_MANY_ATTEMPTS" in result.stderr for result in results if result.returncode))
+        self.assertEqual(self.query("select attempts from login_attempts order by scope"), "5\n5\n5")
+        self.query(f"select record_login_attempt('{email}', '{4:064x}', '{5:064x}')")
+        self.query(f"select clear_login_pair('{pair}')")
+        self.query(command)
+        self.assertEqual(self.query(f"select attempts from login_attempts where key_hash = '{pair}'"), "1")
+        self.assertEqual(self.query(f"select attempts from login_attempts where key_hash = '{ip}'"), "6")
+        self.assertEqual(self.query(f"select attempts from login_attempts where key_hash = '{email}'"), "7")
+
+    def test_login_ip_and_email_caps_rollback_other_counters(self):
+        ip = f"{1:064x}"
+        self.query(
+            "select record_login_attempt(lpad(to_hex(i), 64, '0'), "
+            f"'{ip}', lpad(to_hex(i + 30), 64, '0')) from generate_series(2, 26) as i"
+        )
+        command = f"select record_login_attempt('{90:064x}', '{ip}', '{91:064x}')"
+        self.assert_sql_error(command, "TOO_MANY_ATTEMPTS")
+        self.assertEqual(self.query("select count(*) from login_attempts where scope = 1"), "25")
+        self.assertEqual(self.query("select attempts from login_attempts where scope = 2"), "25")
+        email = f"{92:064x}"
+        self.query(f"select record_login_attempt('{email}', null, null) from generate_series(1, 50)")
+        self.assert_sql_error(f"select record_login_attempt('{email}', null, null)", "TOO_MANY_ATTEMPTS")
+        self.assertEqual(self.query(f"select attempts from login_attempts where key_hash = '{email}'"), "50")
+
+    def test_login_window_reset_and_bounded_expiration(self):
+        key = f"{200:064x}"
+        self.query("insert into login_attempts select 1, lpad(to_hex(i), 64, '0'), 50, "
+                   "clock_timestamp() - interval '1 second' from generate_series(1, 103) as i")
+        self.query(f"insert into login_attempts values (1, '{key}', 50, now() - interval '1 second')")
+        self.query(f"select record_login_attempt('{key}', null, null)")
+        self.assertEqual(self.query(f"select attempts from login_attempts where key_hash = '{key}'"), "1")
+        self.assertEqual(self.query("select count(*) from login_attempts where expires_at < now()"), "3")
+        self.query(f"select record_login_attempt('{key}', null, null)")
+        self.assertEqual(self.query("select count(*) from login_attempts"), "1")
+
+    def test_question_length_is_capped_in_unicode_characters_even_on_replay(self):
+        request = uuid4()
+        self.assert_sql_error(self.start_sql(content="repeat('🙂', 20001)"), "INVALID_INPUT")
+        self.start(content="repeat('🙂', 20000)", request=request)
+        self.assert_sql_error(self.start_sql(content="repeat('🙂', 20001)", request=request), "INVALID_INPUT")
+        self.assertEqual(self.query("select char_length(content) from chat_messages"), "20000")
+
+    def test_stale_storage_selection_protects_linked_fresh_and_other_account_files(self):
+        stale, linked, fresh = (f"{self.user}/{uuid4()}.txt" for _ in range(3))
+        other = f"{self.create_profile()}/{uuid4()}.txt"
+        self.query(
+            "insert into storage.objects (bucket_id, name, created_at) values "
+            f"('chat-attachments', '{stale}', now() - interval '2 hours'),"
+            f"('chat-attachments', '{other}', now() - interval '2 hours'),"
+            f"('chat-attachments', '{linked}', now()),"
+            f"('chat-attachments', '{fresh}', now())",
+            role="postgres",
+        )
+        session, run_id, _ = self.start(attachment=f"jsonb_build_object('path', '{linked}')")
+        self.cancel(run_id)
+        self.query(
+            f"update storage.objects set created_at = now() - interval '2 hours' where name = '{linked}'",
+            role="postgres",
+        )
+        self.assertEqual(self.query(f"select unnest(stale_chat_attachments('{self.user}'))"), stale)
+        self.assert_sql_error(
+            self.start_sql(session=session, attachment=f"jsonb_build_object('path', '{stale}')"),
+            "INVALID_FILE",
+        )
+        self.start(session=session, attachment=f"jsonb_build_object('path', '{linked}')")
+        self.assertEqual(self.query("select file_size_limit, allowed_mime_types from storage.buckets "
+                                    "where id = 'chat-attachments'", role="postgres"),
+                         "20971520|{application/pdf,text/markdown,text/plain}")
+
     def test_chat_tables_and_functions_are_inaccessible_to_browser_roles(self):
-        tables = ("profiles", "chat_sessions", "chat_messages", "agent_runs", "worker_status")
+        tables = ("profiles", "chat_sessions", "chat_messages", "agent_runs", "worker_status", "login_attempts")
         calls = (
             self.start_sql(), "select claim_next_run(null)", "select heartbeat_run(null, null, null)",
             "select complete_run(null, null, null)", "select fail_run(null, null, null)",
             "select cancel_run(null, null)", "select expire_stale_runs()",
+            "select record_login_attempt(null, null, null)", "select clear_login_pair(null)",
+            "select stale_chat_attachments(null)",
         )
         for role in ("anon", "authenticated"):
             for table in tables:
@@ -263,7 +341,7 @@ class ChatDatabaseTests(unittest.TestCase):
         self.assertEqual(self.query(f"select count(*) from pg_policies where schemaname = 'public' "
                                     f"and tablename in ({names})"), "0")
         self.assertEqual(self.query(f"select count(*) from pg_class where relnamespace = 'public'::regnamespace "
-                                    f"and relname in ({names}) and relrowsecurity"), "5")
+                                    f"and relname in ({names}) and relrowsecurity"), str(len(tables)))
         self.assertEqual(self.query("select public from storage.buckets where id = 'chat-attachments'",
                                     role="postgres"), "f")
 

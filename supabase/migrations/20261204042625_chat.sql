@@ -51,8 +51,19 @@ create table public.worker_status (
   last_seen_at timestamptz not null
 );
 
+create table public.login_attempts (
+  scope smallint not null check (scope between 1 and 3),
+  key_hash text not null check (key_hash ~ '^[0-9a-f]{64}$'),
+  attempts integer not null check (attempts > 0),
+  expires_at timestamptz not null,
+  primary key (scope, key_hash)
+);
+
 create index chat_sessions_user_updated_idx on public.chat_sessions (user_id, updated_at desc);
 create index chat_messages_session_created_idx on public.chat_messages (session_id, created_at);
+create index chat_messages_attachment_path_idx on public.chat_messages ((attachment ->> 'path'))
+  where attachment is not null;
+create index login_attempts_expiry_idx on public.login_attempts (expires_at);
 create index agent_runs_session_created_idx on public.agent_runs (session_id, created_at desc);
 create index agent_runs_user_message_idx on public.agent_runs (user_message_id);
 create index agent_runs_queue_idx on public.agent_runs (created_at, id) where status = 'queued';
@@ -64,14 +75,100 @@ alter table public.chat_sessions enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.agent_runs enable row level security;
 alter table public.worker_status enable row level security;
+alter table public.login_attempts enable row level security;
 
 revoke all on table public.profiles, public.chat_sessions, public.chat_messages,
-  public.agent_runs, public.worker_status from public, anon, authenticated;
+  public.agent_runs, public.worker_status, public.login_attempts from public, anon, authenticated;
 grant select, insert, update, delete on table public.profiles, public.chat_sessions,
-  public.chat_messages, public.agent_runs, public.worker_status to service_role;
+  public.chat_messages, public.agent_runs, public.worker_status, public.login_attempts to service_role;
 
-insert into storage.buckets (id, name, public)
-values ('chat-attachments', 'chat-attachments', false);
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('chat-attachments', 'chat-attachments', false, 20 * 1024 * 1024,
+  array['application/pdf', 'text/markdown', 'text/plain']);
+
+create function public.record_login_attempt(p_email_key text, p_ip_key text, p_pair_key text)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  checked_at timestamptz := clock_timestamp();
+  bucket record;
+begin
+  if p_email_key is null or (p_ip_key is null) <> (p_pair_key is null) then
+    raise exception 'INVALID_INPUT';
+  end if;
+
+  -- Every request acquires counters in the same order. A rejected request
+  -- rolls back all its increments, including those in overlapping buckets.
+  for bucket in
+    select * from (values (1, p_email_key, 50), (2, p_ip_key, 25), (3, p_pair_key, 5))
+      as limits(scope, key_hash, hit_limit)
+    where key_hash is not null
+    order by scope
+  loop
+    insert into public.login_attempts as a (scope, key_hash, attempts, expires_at)
+    values (bucket.scope, bucket.key_hash, 1, checked_at + interval '15 minutes')
+    on conflict (scope, key_hash) do update
+    set attempts = case when a.expires_at <= checked_at then 1 else a.attempts + 1 end,
+        expires_at = case when a.expires_at <= checked_at then excluded.expires_at else a.expires_at end
+    where a.expires_at <= checked_at or a.attempts < bucket.hit_limit;
+    if not found then
+      raise exception 'TOO_MANY_ATTEMPTS';
+    end if;
+  end loop;
+
+  with expired as (
+    select a.scope, a.key_hash from public.login_attempts as a
+    where a.expires_at <= checked_at
+    order by a.expires_at
+    for update skip locked
+    limit 100
+  )
+  delete from public.login_attempts as a using expired as e
+  where a.scope = e.scope and a.key_hash = e.key_hash;
+end;
+$$;
+
+create function public.clear_login_pair(p_pair_key text)
+returns void
+language sql
+set search_path = ''
+as $$
+  delete from public.login_attempts where scope = 3 and key_hash = p_pair_key;
+$$;
+
+create function public.stale_chat_attachments(p_user_id uuid)
+returns text[]
+language plpgsql
+set search_path = ''
+as $$
+declare
+  cutoff timestamptz;
+begin
+  -- Serialize selection with start_chat_turn for this account. Once
+  -- selected, an expired unreferenced upload cannot be used for a new turn.
+  perform 1 from public.profiles as p
+  where p.user_id = p_user_id and p.is_active
+  for no key update;
+  if not found then
+    return array[]::text[];
+  end if;
+
+  cutoff := clock_timestamp() - interval '1 hour';
+  return array(
+    select o.name from storage.objects as o
+    where o.bucket_id = 'chat-attachments' and starts_with(o.name, p_user_id::text || '/')
+      and o.created_at < cutoff
+      and not exists (
+        select 1 from public.chat_messages as m
+        where m.attachment is not null and m.attachment ->> 'path' = o.name
+      )
+    order by o.created_at, o.name
+    limit 100
+  );
+end;
+$$;
 
 create function public.start_chat_turn(
   p_user_id uuid, p_session_id uuid, p_agent text, p_content text,
@@ -90,6 +187,10 @@ begin
   for no key update;
   if not found then
     raise exception 'UNAUTHENTICATED';
+  end if;
+
+  if char_length(p_content) > 20000 then
+    raise exception 'INVALID_INPUT';
   end if;
 
   return query
@@ -139,6 +240,19 @@ begin
     where w.last_seen_at >= clock_timestamp() - interval '60 seconds'
   ) then
     raise exception 'AGENT_OFFLINE';
+  end if;
+
+  if p_attachment is not null and not exists (
+    select 1 from storage.objects as o
+    where o.bucket_id = 'chat-attachments'
+      and o.name = p_attachment ->> 'path'
+      and starts_with(o.name, p_user_id::text || '/')
+      and (o.created_at >= clock_timestamp() - interval '1 hour' or exists (
+        select 1 from public.chat_messages as m
+        where m.attachment is not null and m.attachment ->> 'path' = o.name
+      ))
+  ) then
+    raise exception 'INVALID_FILE';
   end if;
 
   if p_session_id is null then
@@ -350,12 +464,14 @@ begin
 end;
 $$;
 
-revoke execute on function public.start_chat_turn(uuid, uuid, text, text, jsonb, uuid),
+revoke execute on function public.record_login_attempt(text, text, text), public.clear_login_pair(text),
+  public.stale_chat_attachments(uuid), public.start_chat_turn(uuid, uuid, text, text, jsonb, uuid),
   public.claim_next_run(text), public.heartbeat_run(uuid, text, text),
   public.complete_run(uuid, text, text), public.fail_run(uuid, text, text),
   public.cancel_run(uuid, uuid), public.expire_stale_runs() from public, anon, authenticated;
 
-grant execute on function public.start_chat_turn(uuid, uuid, text, text, jsonb, uuid),
+grant execute on function public.record_login_attempt(text, text, text), public.clear_login_pair(text),
+  public.stale_chat_attachments(uuid), public.start_chat_turn(uuid, uuid, text, text, jsonb, uuid),
   public.claim_next_run(text), public.heartbeat_run(uuid, text, text),
   public.complete_run(uuid, text, text), public.fail_run(uuid, text, text),
   public.cancel_run(uuid, uuid), public.expire_stale_runs() to service_role;
