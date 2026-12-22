@@ -272,7 +272,8 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
         messages: [...(c?.messages ?? []), question],
         run: { id: accepted.runId, status: "queued", stage: null, errorCode: null },
       }));
-      if (!sessionId) router.replace(`/agent/${agentId}?s=${accepted.sessionId}`, { scroll: false });
+      // router.replace는 늦게 반영돼서, 보내자마자 새로고침하면 대화를 잃습니다.
+      if (!sessionId) window.history.replaceState(null, "", `/agent/${agentId}?s=${accepted.sessionId}`);
       watch(accepted.sessionId, accepted.runId);
     } catch (err) {
       if (uploadRef.current?.signal.aborted) return;
