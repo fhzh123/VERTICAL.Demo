@@ -1,128 +1,141 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import type { AgentId, ModelId } from "./agents";
-import { DEFAULT_MODEL } from "./agents";
-import type { ChatAttachment } from "./attachments";
-import { deleteAttachments } from "./attachment-store";
-
-export type ChatMessage = { role: "user" | "assistant"; content: string; error?: boolean; attachments?: ChatAttachment[] };
-
-export type Session = {
-  id: string;
-  agent: AgentId;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  messages: ChatMessage[];
-};
+import { useEffect, useSyncExternalStore } from "react";
+import { api, ApiError } from "./api-client";
+import type { ChatAgent, SessionListResponse, SessionSummary } from "./api-types";
 
 export type Theme = "light" | "dark" | "system";
+export type Settings = { theme: Theme; sidebarOpen: boolean };
+export type Session = { id: string; agent: ChatAgent; title: string; turnCount: number; updatedAt: number };
 
-export type Settings = {
-  apiKey: string;
-  model: ModelId;
-  theme: Theme;
-  sidebarOpen: boolean;
-};
-
-const SESSIONS_KEY = "seldongi.sessions.v1";
-const SETTINGS_KEY = "seldongi.settings.v1";
-
-const DEFAULT_SETTINGS: Settings = {
-  apiKey: "",
-  model: DEFAULT_MODEL,
-  theme: "system",
-  sidebarOpen: true,
-};
+/** loading: 아직 모름, guest: 로그인 안 함, ready: 목록을 받음, error: 목록을 받지 못함 */
+export type SessionsState = { status: "loading" | "guest" | "ready" | "error"; sessions: Session[] };
 
 type Listener = () => void;
 
-function createStore<T>(key: string, fallback: T, merge?: (raw: unknown) => T) {
-  let cache: T | null = null;
-  const listeners = new Set<Listener>();
+const SETTINGS_KEY = "seldongi.settings.v1";
+const DEFAULT_SETTINGS: Settings = { theme: "system", sidebarOpen: true };
 
-  const read = (): T => {
-    if (cache !== null) return cache;
-    if (typeof window === "undefined") return fallback;
-    try {
-      const raw = window.localStorage.getItem(key);
-      cache = raw ? (merge ? merge(JSON.parse(raw)) : (JSON.parse(raw) as T)) : fallback;
-    } catch {
-      cache = fallback;
-    }
-    return cache;
-  };
+let settings: Settings | null = null;
+const settingsListeners = new Set<Listener>();
 
-  const write = (next: T) => {
-    cache = next;
-    try {
-      window.localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      /* 저장 공간이 없어도 화면은 계속 동작 */
-    }
-    listeners.forEach((l) => l());
-  };
-
-  const subscribe = (l: Listener) => {
-    listeners.add(l);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === key) {
-        cache = null;
-        l();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => {
-      listeners.delete(l);
-      window.removeEventListener("storage", onStorage);
-    };
-  };
-
-  return { read, write, subscribe, fallback };
+function writeStored(next: Settings) {
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    /* 저장 공간이 없어도 화면은 계속 동작 */
+  }
 }
 
-const settingsStore = createStore<Settings>(SETTINGS_KEY, DEFAULT_SETTINGS, (raw) => ({
-  ...DEFAULT_SETTINGS,
-  ...(raw as Partial<Settings>),
-}));
-
-const sessionsStore = createStore<Session[]>(SESSIONS_KEY, []);
-
-export function useSettings(): Settings {
-  return useSyncExternalStore(settingsStore.subscribe, settingsStore.read, () => DEFAULT_SETTINGS);
+export function readSettings(): Settings {
+  if (settings) return settings;
+  if (typeof window === "undefined") return DEFAULT_SETTINGS;
+  settings = DEFAULT_SETTINGS;
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    const stored = raw ? (JSON.parse(raw) as Partial<Settings> | null) : null;
+    if (stored) {
+      const { theme, sidebarOpen } = stored;
+      settings = {
+        theme: theme === "light" || theme === "dark" ? theme : "system",
+        sidebarOpen: sidebarOpen !== false,
+      };
+      // v0.1이 같은 자리에 남긴 API 키와 모델을 지웁니다.
+      if (Object.keys(stored).some((key) => !(key in DEFAULT_SETTINGS))) writeStored(settings);
+    }
+  } catch {
+    /* 읽을 수 없으면 기본값을 씁니다 */
+  }
+  return settings;
 }
 
 export function updateSettings(patch: Partial<Settings>) {
-  settingsStore.write({ ...settingsStore.read(), ...patch });
+  settings = { ...readSettings(), ...patch };
+  writeStored(settings);
+  settingsListeners.forEach((l) => l());
 }
 
-export function readSettings() {
-  return settingsStore.read();
+function subscribeSettings(listener: Listener) {
+  settingsListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== SETTINGS_KEY) return;
+    settings = null;
+    listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    settingsListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
-const EMPTY: Session[] = [];
-
-export function useSessions(): Session[] {
-  return useSyncExternalStore(sessionsStore.subscribe, sessionsStore.read, () => EMPTY);
+export function useSettings(): Settings {
+  return useSyncExternalStore(subscribeSettings, readSettings, () => DEFAULT_SETTINGS);
 }
 
-export function getSession(id: string) {
-  return sessionsStore.read().find((s) => s.id === id);
+const LOADING: SessionsState = { status: "loading", sessions: [] };
+let sessionsState = LOADING;
+let latestRequest = 0;
+let pendingRequest = 0;
+const sessionListeners = new Set<Listener>();
+
+function setSessions(next: SessionsState) {
+  sessionsState = next;
+  sessionListeners.forEach((l) => l());
 }
 
-export function saveSession(session: Session) {
-  const rest = sessionsStore.read().filter((s) => s.id !== session.id);
-  sessionsStore.write([session, ...rest].sort((a, b) => b.updatedAt - a.updatedAt));
+export function toSession(s: SessionSummary): Session {
+  return { id: s.id, agent: s.agent, title: s.title, turnCount: s.turnCount, updatedAt: Date.parse(s.updatedAt) };
 }
 
-export function deleteSession(id: string) {
-  sessionsStore.write(sessionsStore.read().filter((s) => s.id !== id));
-  void deleteAttachments(id).catch(() => undefined);
+/** 로그인 직후, 질문을 보낸 뒤, 답변이 끝난 뒤에 부릅니다. 늦게 온 옛 응답은 버립니다. */
+export async function refreshSessions() {
+  const request = ++latestRequest;
+  pendingRequest = request;
+  try {
+    const { sessions } = await api<SessionListResponse>("/api/sessions");
+    if (request !== latestRequest) return;
+    setSessions({ status: "ready", sessions: sessions.map(toSession).sort((a, b) => b.updatedAt - a.updatedAt) });
+  } catch (err) {
+    if (request !== latestRequest) return;
+    if (err instanceof ApiError && err.status === 401) clearSessions();
+    else if (sessionsState.status !== "ready") setSessions({ status: "error", sessions: [] });
+  } finally {
+    if (pendingRequest === request) pendingRequest = 0;
+  }
 }
 
-export function newId() {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : Math.random().toString(36).slice(2) + Date.now().toString(36);
+/** 로그아웃했거나 로그인이 만료되면 앞 사용자의 목록을 화면에서 지웁니다. */
+export function clearSessions() {
+  latestRequest++;
+  pendingRequest = 0;
+  setSessions({ status: "guest", sessions: [] });
+}
+
+export async function deleteSession(id: string) {
+  try {
+    await api(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (err) {
+    // 다른 기기에서 이미 지운 세션이면 목록에서만 빼면 됩니다.
+    if (!(err instanceof ApiError && err.status === 404)) throw err;
+  }
+  setSessions({ ...sessionsState, sessions: sessionsState.sessions.filter((s) => s.id !== id) });
+  await refreshSessions();
+}
+
+function subscribeSessions(listener: Listener) {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+/** 로그인 상태에 맞춰 목록을 받거나 비웁니다. 여러 화면에서 함께 써도 처음 한 번만 받습니다. */
+export function useSessionsState(account: "loading" | "guest" | "user"): SessionsState {
+  const state = useSyncExternalStore(subscribeSessions, () => sessionsState, () => LOADING);
+  useEffect(() => {
+    if (account === "guest" && sessionsState.status !== "guest") clearSessions();
+    if (account === "user" && sessionsState.status !== "ready" && !pendingRequest) void refreshSessions();
+  }, [account]);
+  return state;
 }
