@@ -212,7 +212,16 @@ function ShellLayout({ updates, children }: ShellProps) {
           </button>
         </div>
 
-        <div className="sb-list" role="tabpanel" id="panel-list" aria-labelledby={tab === "sessions" ? "tab-sessions" : "tab-updates"}>
+        {/* 같은 에이전트의 다른 세션은 경로가 그대로라, 링크를 누를 때 서랍을 닫습니다. */}
+        <div
+          className="sb-list"
+          role="tabpanel"
+          id="panel-list"
+          aria-labelledby={tab === "sessions" ? "tab-sessions" : "tab-updates"}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("a")) setDrawer(false);
+          }}
+        >
           {tab === "sessions" ? (
             <Suspense fallback={null}>
               <SessionList />

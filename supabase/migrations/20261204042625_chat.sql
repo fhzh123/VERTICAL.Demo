@@ -1,5 +1,3 @@
-begin;
-
 create table public.profiles (
   user_id uuid primary key references auth.users (id) on delete cascade,
   email text not null unique,
@@ -475,5 +473,3 @@ grant execute on function public.record_login_attempt(text, text, text), public.
   public.claim_next_run(text), public.heartbeat_run(uuid, text, text),
   public.complete_run(uuid, text, text), public.fail_run(uuid, text, text),
   public.cancel_run(uuid, uuid), public.expire_stale_runs() to service_role;
-
-commit;
