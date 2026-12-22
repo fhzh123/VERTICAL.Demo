@@ -338,7 +338,7 @@ export default function Chat({ agentId }: { agentId: AgentId }) {
           </Link>
         </div>
       ) : (
-        sessionsFull && (
+        sessionsFull && notice !== SESSION_LIMIT_TEXT && (
           <div className="key-notice" role="note">
             <span>{SESSION_LIMIT_TEXT}</span>
           </div>
