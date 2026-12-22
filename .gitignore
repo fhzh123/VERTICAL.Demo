@@ -8,3 +8,6 @@ out
 next-env.d.ts
 .taste-skill
 shots
+test-results
+playwright-report
+AGENTS.md

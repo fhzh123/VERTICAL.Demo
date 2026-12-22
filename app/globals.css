@@ -1024,43 +1024,6 @@ button {
 .attachment-error {
   color: var(--danger);
 }
-.attachment-notice {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-.model-select {
-  margin-left: auto;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  color: var(--muted);
-  font-size: 13.5px;
-  border-radius: 8px;
-  transition: background 120ms;
-}
-.model-select:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.model-select select {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 6px 26px 6px 10px;
-  cursor: pointer;
-  outline-offset: 0;
-}
-.model-select svg {
-  position: absolute;
-  right: 8px;
-  pointer-events: none;
-}
-.model-select option {
-  background: var(--panel);
-  color: var(--ink);
-}
 
 .send {
   width: 36px;
