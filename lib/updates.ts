@@ -42,7 +42,7 @@ export const SEED_UPDATES: Update[] = [
       {
         type: "change",
         before: "Claude API 키를 직접 넣고 기본 대화만 가능",
-        after: "로그인만 하면 Slack 셀동이와 같은 답변",
+        after: "로그인만 하면 Slack 셀동이와 같은 백엔드가 답변",
       },
       {
         type: "try",
@@ -68,7 +68,7 @@ export const SEED_UPDATES: Update[] = [
       { type: "h", text: "아직 안 되는 것" },
       {
         type: "list",
-        items: ["금융 에이전트", "HWP 파일과 스캔 PDF"],
+        items: ["금융 에이전트", "Slack 대화 검색 (Slack 셀동이에서만 됩니다)", "HWP 파일과 스캔 PDF"],
       },
     ],
   },

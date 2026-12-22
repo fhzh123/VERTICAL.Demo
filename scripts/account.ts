@@ -11,7 +11,6 @@ if (typeof window !== "undefined") {
 
 const usage = `npm run account -- create --email <이메일> --name <이름>
 npm run account -- set-password --email <이메일>
-npm run account -- set-slack --email <이메일> (--slack-user-id <ID> | --clear)
 npm run account -- disable --email <이메일>
 npm run account -- list
 
@@ -92,7 +91,7 @@ async function listAccounts(client: SupabaseClient) {
   let cursor: string | undefined;
   for (;;) {
     let query = client.from("profiles")
-      .select("user_id,email,display_name,slack_user_id,is_active")
+      .select("user_id,email,display_name,is_active")
       .order("user_id")
       .limit(pageSize);
     if (cursor) {
@@ -109,8 +108,8 @@ async function listAccounts(client: SupabaseClient) {
     cursor = data[data.length - 1].user_id;
   }
 
-  console.table(accounts.map(({ email, display_name, slack_user_id, is_active }) => ({
-    email, display_name, slack_user_id, is_active,
+  console.table(accounts.map(({ email, display_name, is_active }) => ({
+    email, display_name, is_active,
   })));
 }
 
@@ -122,8 +121,6 @@ async function main() {
       options: {
         email: { type: "string" },
         name: { type: "string" },
-        "slack-user-id": { type: "string" },
-        clear: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -141,7 +138,6 @@ async function main() {
   const [command] = positionals;
   const email = values.email?.trim().toLowerCase() ?? "";
   const name = values.name?.trim() ?? "";
-  const slackUserId = values["slack-user-id"]?.trim();
   const supplied = Object.keys(values);
   const only = (...keys: string[]) => supplied.every((key) => keys.includes(key));
 
@@ -149,11 +145,7 @@ async function main() {
     (command === "list" && only()) ||
     (email && (
       (command === "create" && name && only("email", "name")) ||
-      ((command === "set-password" || command === "disable") && only("email")) ||
-      (command === "set-slack" && (
-        (values.clear && only("email", "clear")) ||
-        (slackUserId && only("email", "slack-user-id"))
-      ))
+      ((command === "set-password" || command === "disable") && only("email"))
     ))
   );
   if (!valid) {
@@ -199,20 +191,6 @@ async function main() {
       throw new AccountError("비밀번호를 바꿀 수 없습니다.");
     }
     console.log("비밀번호를 바꿨습니다.");
-  } else if (command === "set-slack") {
-    // Agent API가 다른 형식을 거절하므로, 잘못 넣으면 그 계정의 모든 질문이 실패합니다.
-    if (!values.clear && !/^[UW][A-Z0-9]+$/.test(slackUserId ?? "")) {
-      throw new AccountError("Slack 사용자 ID는 U 또는 W로 시작하는 대문자와 숫자입니다.");
-    }
-    const { error } = await client.from("profiles")
-      .update({ slack_user_id: values.clear ? null : slackUserId })
-      .eq("user_id", userId)
-      .select("user_id")
-      .single();
-    if (error) {
-      throw new AccountError("Slack 연결 정보를 바꿀 수 없습니다.");
-    }
-    console.log("Slack 연결 정보를 바꿨습니다.");
   } else {
     const { error: profileError } = await client.from("profiles")
       .update({ is_active: false })
