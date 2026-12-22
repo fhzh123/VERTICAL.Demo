@@ -2,23 +2,40 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { readSettings, updateSettings, useSettings } from "@/lib/store";
 import { formatDate } from "@/lib/updates";
+import AccountMenu from "./account-menu";
+import AuthProvider, { useAuth } from "./auth-provider";
 import { IconChats, IconLog, IconPanel, IconPlus, IconSettings } from "./icons";
 import { MascotAvatar } from "./mascot-avatar";
 import SessionList from "./session-list";
 import ThemeSync from "./theme-sync";
+import { useTrackNavigation } from "./under-construction";
 
 type UpdateLink = { slug: string; version: string; title: string; published_on: string };
 type Tab = "sessions" | "updates";
+type ShellProps = { updates: UpdateLink[]; children: React.ReactNode };
 
+const LOGIN_PATHS = ["/agent/law", "/agent/proposal"];
 
 function isMobile() {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches;
 }
 
-export default function Shell({ updates, children }: { updates: UpdateLink[]; children: React.ReactNode }) {
+function isModifiedClick(e: React.MouseEvent) {
+  return e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+}
+
+export default function Shell(props: ShellProps) {
+  return (
+    <AuthProvider>
+      <ShellLayout {...props} />
+    </AuthProvider>
+  );
+}
+
+function ShellLayout({ updates, children }: ShellProps) {
   const pathname = usePathname();
   const settings = useSettings();
   const [drawer, setDrawer] = useState(false);
@@ -50,8 +67,55 @@ export default function Shell({ updates, children }: { updates: UpdateLink[]; ch
 
   const expanded = settings.sidebarOpen;
 
+  const { status, openLogin, closeLogin, goWithLogin } = useAuth();
+  const needsLogin = LOGIN_PATHS.includes(pathname);
+  useTrackNavigation();
+
+  // 대화 화면에 주소로 바로 들어온 Guest에게는 로그인 창을 한 번 띄웁니다.
+  const arrival = useRef({ pathname, checked: false });
+  useEffect(() => {
+    if (arrival.current.pathname !== pathname) {
+      arrival.current = { pathname, checked: false };
+      closeLogin();
+    }
+    if (status === "loading" || arrival.current.checked) return;
+    arrival.current.checked = true;
+    if (status === "guest" && needsLogin) openLogin();
+  }, [pathname, status, needsLogin, openLogin, closeLogin]);
+
+  // 카드, 업데이트 글의 "해보기", 세션처럼 대화 화면으로 가는 링크를 한곳에서 막습니다.
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (status === "user") return;
+    const target = e.target as Element;
+    const link = target.closest("a");
+    if (link) {
+      if (isModifiedClick(e) || target.closest("button")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin || !LOGIN_PATHS.includes(url.pathname)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void goWithLogin(url.pathname + url.search, link);
+      return;
+    }
+    // 포커스가 아니라 클릭으로 판단합니다. 창을 닫으면 입력창에 포커스가 돌아와 다시 열리기 때문입니다.
+    if (status !== "guest" || !needsLogin) return;
+    const field = target.closest<HTMLElement>("#content form textarea, #content form button");
+    if (!field) return;
+    if (field instanceof HTMLButtonElement) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    openLogin({ trigger: field });
+  };
+
+  // 한글 입력기와 붙여넣기는 keydown 없이 들어오기도 해서 input으로 봅니다. 쓴 글자는 입력창에 남습니다.
+  const onInputCapture = (e: React.FormEvent) => {
+    if (status !== "guest" || !needsLogin || !(e.target instanceof HTMLTextAreaElement)) return;
+    openLogin({ trigger: e.target });
+  };
+
   return (
-    <div className="shell">
+    <div className="shell" onClickCapture={onClickCapture} onInputCapture={onInputCapture}>
       <ThemeSync />
       <aside className="sidebar" aria-label="사이드바">
         <div className="sb-top">
@@ -71,7 +135,16 @@ export default function Shell({ updates, children }: { updates: UpdateLink[]; ch
         </div>
 
         <div className="sb-actions">
-          <Link href="/" className="sb-row" title="새 대화">
+          <Link
+            href="/"
+            className="sb-row"
+            title="새 대화"
+            onClick={(e) => {
+              if (status === "user" || isModifiedClick(e)) return;
+              e.preventDefault();
+              void goWithLogin("/", e.currentTarget);
+            }}
+          >
             <IconPlus />
             <span>새 대화</span>
           </Link>
@@ -123,12 +196,13 @@ export default function Shell({ updates, children }: { updates: UpdateLink[]; ch
             <IconSettings />
             <span>설정</span>
           </Link>
+          <AccountMenu onExpand={() => updateSettings({ sidebarOpen: true })} />
         </div>
       </aside>
 
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} aria-hidden />}
 
-      <main className="main" id="content">
+      <main className="main" id="content" tabIndex={-1}>
         <div className="mobile-bar">
           <button className="icon-btn" onClick={toggle} aria-label="메뉴 열기" aria-expanded={drawer}>
             <IconPanel />
